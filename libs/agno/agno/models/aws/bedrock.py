@@ -75,6 +75,12 @@ class AwsBedrock(Model):
     top_p: Optional[float] = None
     stop_sequences: Optional[List[str]] = None
     request_params: Optional[Dict[str, Any]] = None
+    additional_model_request_fields: Optional[Dict[str, Any]] = None
+    additional_model_response_field_paths: Optional[List[str]] = None
+
+    # Prompt caching parameters
+    cache_system_prompt: Optional[bool] = False
+    cache_tools: Optional[bool] = False
 
     client: Optional[AwsClient] = None
     async_client: Optional[Any] = None
@@ -201,6 +207,10 @@ class AwsBedrock(Model):
                     }
                 )
 
+            # Add cache checkpoint for tools if enabled
+            if self.cache_tools:
+                parsed_tools.append({"cachePoint": {"type": "checkpoint"}})
+
         return parsed_tools
 
     def _get_inference_config(self) -> Dict[str, Any]:
@@ -230,7 +240,14 @@ class AwsBedrock(Model):
         system_message = None
         for message in messages:
             if message.role == "system":
-                system_message = [{"text": message.content}]
+                if self.cache_system_prompt:
+                    # AWS Bedrock uses cachePoint objects for prompt caching
+                    system_message = [
+                        {"text": message.content},
+                        {"cachePoint": {"type": "checkpoint"}}
+                    ]
+                else:
+                    system_message = [{"text": message.content}]
             else:
                 formatted_message: Dict[str, Any] = {"role": message.role, "content": []}
                 # Handle tool results
@@ -341,7 +358,6 @@ class AwsBedrock(Model):
                         )
 
                 formatted_messages.append(formatted_message)
-        # TODO: Add caching: https://docs.aws.amazon.com/bedrock/latest/userguide/conversation-inference-call.html
         return formatted_messages, system_message
 
     def invoke(
@@ -369,6 +385,12 @@ class AwsBedrock(Model):
                 "inferenceConfig": self._get_inference_config(),
             }
             body = {k: v for k, v in body.items() if v is not None}
+
+            if self.additional_model_request_fields:
+                body["additionalModelRequestFields"] = self.additional_model_request_fields
+
+            if self.additional_model_response_field_paths:
+                body["additionalModelResponseFieldPaths"] = self.additional_model_response_field_paths
 
             if self.request_params:
                 log_debug(f"Calling {self.provider} with request parameters: {self.request_params}", log_level=2)
@@ -418,6 +440,12 @@ class AwsBedrock(Model):
             }
             body = {k: v for k, v in body.items() if v is not None}
 
+            if self.additional_model_request_fields:
+                body["additionalModelRequestFields"] = self.additional_model_request_fields
+
+            if self.additional_model_response_field_paths:
+                body["additionalModelResponseFieldPaths"] = self.additional_model_response_field_paths
+
             if self.request_params:
                 body.update(**self.request_params)
 
@@ -465,6 +493,12 @@ class AwsBedrock(Model):
                 "inferenceConfig": self._get_inference_config(),
             }
             body = {k: v for k, v in body.items() if v is not None}
+
+            if self.additional_model_request_fields:
+                body["additionalModelRequestFields"] = self.additional_model_request_fields
+
+            if self.additional_model_response_field_paths:
+                body["additionalModelResponseFieldPaths"] = self.additional_model_response_field_paths
 
             if self.request_params:
                 log_debug(f"Calling {self.provider} with request parameters: {self.request_params}", log_level=2)
@@ -516,6 +550,12 @@ class AwsBedrock(Model):
                 "inferenceConfig": self._get_inference_config(),
             }
             body = {k: v for k, v in body.items() if v is not None}
+
+            if self.additional_model_request_fields:
+                body["additionalModelRequestFields"] = self.additional_model_request_fields
+
+            if self.additional_model_response_field_paths:
+                body["additionalModelResponseFieldPaths"] = self.additional_model_response_field_paths
 
             if self.request_params:
                 body.update(**self.request_params)
@@ -757,5 +797,10 @@ class AwsBedrock(Model):
         metrics.input_tokens = response_usage.get("inputTokens", 0) or 0
         metrics.output_tokens = response_usage.get("outputTokens", 0) or 0
         metrics.total_tokens = metrics.input_tokens + metrics.output_tokens
+
+        # Parse cache token usage if available
+        # AWS Bedrock returns cache token counts in the usage field
+        metrics.cache_read_tokens = response_usage.get("cacheReadInputTokensCount", 0) or 0
+        metrics.cache_write_tokens = response_usage.get("cacheWriteInputTokensCount", 0) or 0
 
         return metrics
